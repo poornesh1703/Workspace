@@ -31,9 +31,9 @@ public class UserAccount {
     @Column(nullable = false)
     private String passwordHash;
 
-    @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
-    private UserRole role;
+   @Enumerated(EnumType.STRING)
+@Column(nullable = false, length = 20, columnDefinition = "VARCHAR(20)")
+private UserRole role;
 
     protected UserAccount() { }
 
@@ -54,6 +54,19 @@ public class UserAccount {
     public String getProfilePhoto() { return profilePhoto; }
     public String getPasswordHash() { return passwordHash; }
     public UserRole getRole() { return role; }
+    public void promoteToHr(String newPasswordHash) {
+        this.role = UserRole.HR;
+        this.passwordHash = newPasswordHash;
+    }
+
+    public void updateHrCredentials(String fullName, String mobileNumber,
+                                    String newPasswordHash) {
+        this.fullName = fullName;
+        this.mobileNumber = mobileNumber;
+        this.passwordHash = newPasswordHash;
+        this.role = UserRole.HR;
+        this.username = this.email;
+    }
 
     public void updateProfile(String fullName, String email, String mobileNumber, String profilePhoto) {
         this.username = email;

@@ -1,70 +1,173 @@
+
 package com.vigilstack.accessrequest.web;
 
 import com.vigilstack.accessrequest.model.AccessRequest;
 import com.vigilstack.accessrequest.model.SystemName;
 import com.vigilstack.accessrequest.model.UserAccount;
-import com.vigilstack.accessrequest.service.AccessRequestService;
+import com.vigilstack.accessrequest.model.UserRole;
 import com.vigilstack.accessrequest.repo.UserAccountRepository;
+import com.vigilstack.accessrequest.service.AccessRequestService;
+
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+
 import java.util.List;
+
 import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.*;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/api/requests")
 public class AccessRequestController {
 
-    // Small "shapes" for the JSON the API accepts. The annotations are the validation rules.
     public record CreateBody(
-            @NotNull(message = "System is required (GITHUB, AWS, SLACK or GOOGLE_WORKSPACE).") SystemName system,
-            @NotBlank(message = "Reason is required.") String reason) { }
+            @NotNull(message = "System is required.")
+            SystemName system,
+
+            @NotBlank(message = "Reason is required.")
+            String reason
+    ) {}
 
     public record ApproveBody(
-            String managerName) { }
+            @NotBlank(message = "Manager name is required.")
+            String managerName
+    ) {}
 
     public record RejectBody(
+            @NotBlank(message = "Manager name is required.")
             String managerName,
-            @NotBlank(message = "A reason is required when rejecting.") String reason) { }
+
+            @NotBlank(message = "A reason is required when rejecting.")
+            String reason
+    ) {}
 
     private final AccessRequestService service;
-    private final UserAccountRepository users;
+    private final UserAccountRepository userRepository;
 
-    public AccessRequestController(AccessRequestService service, UserAccountRepository users) {
+    public AccessRequestController(
+            AccessRequestService service,
+            UserAccountRepository userRepository) {
+
         this.service = service;
-        this.users = users;
+        this.userRepository = userRepository;
+    }
+
+    private UserAccount getLoggedInUser() {
+
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
+
+        if (authentication == null
+                || !authentication.isAuthenticated()) {
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "Please log in."
+            );
+        }
+
+        try {
+            Long userId = Long.parseLong(authentication.getName());
+
+            return userRepository.findById(userId)
+                    .orElseThrow(() ->
+                            new ResponseStatusException(
+                                    HttpStatus.UNAUTHORIZED,
+                                    "User account not found."
+                            )
+                    );
+
+        } catch (NumberFormatException exception) {
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "Invalid user session."
+            );
+        }
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public AccessRequest create(@Valid @RequestBody CreateBody body, Authentication authentication) {
-        UserAccount user = currentUser(authentication);
-        return service.create(user.getFullName(), body.system(), body.reason(), user.getId());
+    public AccessRequest create(
+            @Valid @RequestBody CreateBody body) {
+
+        UserAccount user = getLoggedInUser();
+
+        if (user.getRole() != UserRole.EMPLOYEE) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Only employees can create access requests."
+            );
+        }
+
+        return service.create(
+                user.getFullName(),
+                user.getId(),
+                body.system(),
+                body.reason()
+        );
     }
 
     @GetMapping
-    public List<AccessRequest> list(Authentication authentication) {
-        UserAccount user = currentUser(authentication);
-        return user.getRole() == com.vigilstack.accessrequest.model.UserRole.MANAGER
-                ? service.list() : service.listForEmployee(user.getId());
+    public List<AccessRequest> list() {
+
+        UserAccount user = getLoggedInUser();
+
+        if (user.getRole() == UserRole.MANAGER) {
+            return service.listAll();
+        }
+
+        if (user.getRole() == UserRole.HR) {
+            return service.listAll();
+        }
+
+        if (user.getRole() == UserRole.EMPLOYEE) {
+            return service.listByEmployee(user.getId());
+        }
+
+        throw new ResponseStatusException(
+                HttpStatus.FORBIDDEN,
+                "You are not allowed to view access requests."
+        );
     }
 
     @PostMapping("/{id}/approve")
-    public AccessRequest approve(@PathVariable Long id, @Valid @RequestBody ApproveBody body,
-                                 Authentication authentication) {
-        return service.approve(id, currentUser(authentication).getFullName());
+    public AccessRequest approve(
+            @PathVariable Long id,
+            @Valid @RequestBody ApproveBody body) {
+
+        UserAccount user = getLoggedInUser();
+
+        if (user.getRole() != UserRole.MANAGER) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Only managers can approve requests."
+            );
+        }
+
+        return service.approve(id, user.getFullName());
     }
 
     @PostMapping("/{id}/reject")
-    public AccessRequest reject(@PathVariable Long id, @Valid @RequestBody RejectBody body,
-                                Authentication authentication) {
-        return service.reject(id, currentUser(authentication).getFullName(), body.reason());
-    }
+    public AccessRequest reject(
+            @PathVariable Long id,
+            @Valid @RequestBody RejectBody body) {
 
-    private UserAccount currentUser(Authentication authentication) {
-        return users.findByEmailIgnoreCase(authentication.getName())
-                .orElseThrow(() -> new IllegalArgumentException("Account not found. Please sign in again."));
+        UserAccount user = getLoggedInUser();
+
+        if (user.getRole() != UserRole.MANAGER) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Only managers can reject requests."
+            );
+        }
+
+        return service.reject(
+                id,
+                user.getFullName(),
+                body.reason()
+        );
     }
 }

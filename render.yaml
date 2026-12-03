@@ -31,6 +31,14 @@ services:
         value: "true"
       - key: MANAGER_INVITE_CODE
         sync: false
+      - key: INITIAL_HR_FULL_NAME
+        sync: false
+      - key: INITIAL_HR_EMAIL
+        sync: false
+      - key: INITIAL_HR_MOBILE
+        sync: false
+      - key: INITIAL_HR_PASSWORD
+        sync: false
 
 databases:
   - name: vigilstack-access-db
